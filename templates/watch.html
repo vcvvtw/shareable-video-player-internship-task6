@@ -113,9 +113,16 @@
         }
       }
 
-      function report() {
-        stopTimer();
-        const seconds = Math.round(watched * 10) / 10;
+      function currentWatched() {
+        const live = lastTs !== null ? Math.max(0, (Date.now() - lastTs) / 1000) : 0;
+        return Math.round((watched + live) * 10) / 10;
+      }
+
+      function report(stop) {
+        if (stop) {
+          stopTimer();
+        }
+        const seconds = currentWatched();
         if (seconds <= 0 || seconds <= lastReported) {
           return;
         }
@@ -142,18 +149,29 @@
         endscreen.hidden = false;
       }
 
-      video.addEventListener('play', startTimer);
+      video.addEventListener('play', function () {
+        endscreen.hidden = true;
+        startTimer();
+      });
       video.addEventListener('playing', startTimer);
       video.addEventListener('pause', stopTimer);
       video.addEventListener('seeking', stopTimer);
+      video.addEventListener('seeked', startTimer);
       video.addEventListener('waiting', stopTimer);
       video.addEventListener('stalled', stopTimer);
       video.addEventListener('ended', function () {
-        stopTimer();
-        report();
+        report(true);
+        watched = 0;
+        lastReported = 0;
         showEndScreen();
       });
-      window.addEventListener('pagehide', report);
+      window.addEventListener('pagehide', function () { report(true); });
+      window.addEventListener('beforeunload', function () { report(true); });
+      document.addEventListener('visibilitychange', function () {
+        if (document.visibilityState === 'hidden') {
+          report(false);
+        }
+      });
     })();
   </script>
 </body>

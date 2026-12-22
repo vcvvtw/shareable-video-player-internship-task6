@@ -147,7 +147,7 @@ def load_dotenv(dotenv_path: str = ".env") -> None:
     """Load key=value pairs from a .env file without overriding existing env vars."""
     if not os.path.isfile(dotenv_path):
         return
-    with open(dotenv_path, "r", encoding="utf-8") as f:
+    with open(dotenv_path, "r", encoding="utf-8-sig") as f:
         for raw_line in f:
             line = raw_line.strip()
             if not line or line.startswith("#") or "=" not in line:

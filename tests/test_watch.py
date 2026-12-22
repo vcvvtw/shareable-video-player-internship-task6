@@ -2,13 +2,16 @@ import hashlib
 import json
 import os
 import sys
+import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
 
+import impressum
 import make_video_links as mvl
 import web_service as ws
 
@@ -92,15 +95,44 @@ class TestWatchPlayerAndTokens(unittest.TestCase):
         self.assertEqual(resp.status_code, 200)
         html = resp.get_data(as_text=True)
         self.assertIn('<video id="player" width="640" height="360" controls>', html)
-        self.assertIn('src="http://localhost:8000/media/acme_demo.webm" type="video/webm"', html)
+        self.assertIn('src="http://localhost/media/acme_demo.webm" type="video/webm"', html)
         self.assertIn('id="endscreen"', html)
         self.assertIn("hidden", html)
         self.assertIn("Try our Demo Shop", html)
         self.assertIn("https://demo.magento.qaddress.com", html)
         self.assertIn("sendBeacon", html)
+        self.assertIn("beforeunload", html)
+        self.assertIn("seeked", html)
+        self.assertIn("watched = 0;", html)
         self.assertIn(token, html)
         self.assertNotIn("123456", html)
         self.assertNotIn("123456", str(dict(resp.headers)))
+
+    def test_resolve_player_video_url_rewrites_loopback_and_keeps_external(self):
+        self.assertEqual(
+            ws.resolve_player_video_url(
+                "http://127.0.0.1:8000/media/demo.webm",
+                "https://videos.example.com/",
+            ),
+            "https://videos.example.com/media/demo.webm",
+        )
+        self.assertEqual(
+            ws.resolve_player_video_url(
+                "https://cdn.example.com/media/demo.webm",
+                "http://localhost:8000/",
+            ),
+            "https://cdn.example.com/media/demo.webm",
+        )
+
+    def test_load_dotenv_handles_utf8_bom(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            env_file = Path(tmp) / ".env"
+            env_file.write_bytes("\ufeffTEST_BOM_KEY=ok_value\n".encode("utf-8"))
+            with patch.dict(os.environ, {}, clear=False):
+                os.environ.pop("TEST_BOM_KEY", None)
+                impressum.load_dotenv(str(env_file))
+                self.assertEqual(os.environ.get("TEST_BOM_KEY"), "ok_value")
+                os.environ.pop("TEST_BOM_KEY", None)
 
     def test_watch_progress_ignores_short_views(self):
         conn, cur = _mock_db()
@@ -123,14 +155,26 @@ class TestWatchPlayerAndTokens(unittest.TestCase):
                 data=json.dumps({"token": "valid-tok", "seconds": 5.2}),
                 content_type="text/plain",
             )
+            resp_round_down = self.client.post(
+                "/watch_progress",
+                data=json.dumps({"token": "valid-tok", "seconds": 6.1}),
+                content_type="application/json",
+            )
+            resp_round_up = self.client.post(
+                "/watch_progress",
+                data=json.dumps({"token": "valid-tok", "seconds": 6.8}),
+                content_type="application/json",
+            )
         self.assertEqual(resp.status_code, 200)
         body = resp.get_json()
         self.assertTrue(body["stored"])
         self.assertEqual(body["seconds"], 6)
-        sql, params = cur.execute.call_args[0]
+        self.assertEqual(resp_round_down.get_json()["seconds"], 6)
+        self.assertEqual(resp_round_up.get_json()["seconds"], 7)
+        sql, params = cur.execute.call_args_list[0][0]
         self.assertIn("GREATEST(video_opened, %s)", sql)
         self.assertEqual(params, (6, "valid-tok"))
-        conn.commit.assert_called_once()
+        self.assertEqual(conn.commit.call_count, 3)
 
     def test_watch_progress_unknown_token_and_invalid_inputs(self):
         conn, _ = _mock_db(rowcount=0)

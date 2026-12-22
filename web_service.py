@@ -97,6 +97,14 @@ def detect_video_mime_type(video_url: str) -> str:
     return _MIME_TYPES_BY_EXT.get(ext, "video/webm")
 
 
+def resolve_player_video_url(stored_video_url: str, request_host_url: str) -> str:
+    """Rewrite loopback /media/ URLs to match the current request host so external clients can play them."""
+    parsed = urlparse(stored_video_url or "")
+    if parsed.path.startswith("/media/") and parsed.hostname in ("127.0.0.1", "localhost", "0.0.0.0", None):
+        return f"{request_host_url.rstrip('/')}{parsed.path}"
+    return stored_video_url
+
+
 def parse_watch_seconds(raw_value) -> float:
     if isinstance(raw_value, bool) or raw_value is None:
         raise ValueError("'seconds' must be a finite non-negative number")
@@ -348,7 +356,7 @@ def watch():
     if row is None:
         return "link invalid or unknown", 404
 
-    video_url = row["video_url"]
+    video_url = resolve_player_video_url(row["video_url"], request.host_url)
     mime_type = detect_video_mime_type(video_url)
     return (
         render_template(
@@ -388,7 +396,7 @@ def watch_progress():
     if seconds <= WATCH_MIN_SECONDS:
         return jsonify({"status": "ignored", "stored": False}), 200
 
-    stored_seconds = int(math.ceil(seconds))
+    stored_seconds = max(6, int(round(seconds)))
     conn = get_db()
     try:
         with conn.cursor() as cur:
