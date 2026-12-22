@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ company_name }} — video</title>
+  <style>
+    :root {
+      color-scheme: light;
+    }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: #f4f6f8;
+      color: #1f2933;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+    .player-card {
+      width: min(720px, calc(100vw - 32px));
+      background: #ffffff;
+      border-radius: 12px;
+      padding: 24px;
+      box-shadow: 0 8px 28px rgba(15, 23, 42, 0.08);
+    }
+    .player-title {
+      margin: 0 0 16px;
+      font-size: 20px;
+      font-weight: 600;
+    }
+    .player-stage {
+      position: relative;
+      width: 100%;
+      background: #0f172a;
+      border-radius: 8px;
+      overflow: hidden;
+    }
+    video {
+      display: block;
+      width: 100%;
+      height: auto;
+      max-height: 70vh;
+      background: #0f172a;
+    }
+    .endscreen {
+      margin-top: 16px;
+      padding: 20px;
+      border-radius: 8px;
+      background: #f8fafc;
+      border: 1px solid #d9e2ec;
+      text-align: center;
+    }
+    .endscreen[hidden] {
+      display: none;
+    }
+    .endscreen p {
+      margin: 0 0 10px;
+      color: #52606d;
+      font-size: 14px;
+    }
+    .endscreen a {
+      display: inline-block;
+      padding: 10px 20px;
+      border-radius: 6px;
+      background: #1d4ed8;
+      color: #ffffff;
+      text-decoration: none;
+      font-weight: 600;
+    }
+    .endscreen a:hover {
+      background: #1e40af;
+    }
+  </style>
+</head>
+<body>
+  <main class="player-card">
+    <h1 class="player-title">{{ company_name }}</h1>
+    <div class="player-stage">
+      <video id="player" width="640" height="360" controls>
+        <source src="{{ video_url }}" type="{{ mime_type }}">
+        Your browser does not support HTML5 video.
+      </video>
+    </div>
+    <div id="endscreen" class="endscreen" hidden>
+      <p>Thanks for watching.</p>
+      <a href="https://demo.magento.qaddress.com" target="_blank" rel="noopener">Try our Demo Shop</a>
+    </div>
+  </main>
+
+  <script>
+    (function () {
+      const TOKEN_FROM_URL = {{ token | tojson }};
+      const ENDPOINT = '/watch_progress';
+      const video = document.getElementById('player');
+      const endscreen = document.getElementById('endscreen');
+
+      let watched = 0;
+      let lastTs = null;
+      let lastReported = 0;
+
+      function startTimer() {
+        if (lastTs === null && !video.paused && !video.ended) {
+          lastTs = Date.now();
+        }
+      }
+
+      function stopTimer() {
+        if (lastTs !== null) {
+          watched += Math.max(0, (Date.now() - lastTs) / 1000);
+          lastTs = null;
+        }
+      }
+
+      function report() {
+        stopTimer();
+        const seconds = Math.round(watched * 10) / 10;
+        if (seconds <= 0 || seconds <= lastReported) {
+          return;
+        }
+        lastReported = seconds;
+        const payload = JSON.stringify({ token: TOKEN_FROM_URL, seconds: seconds });
+
+        if (navigator.sendBeacon) {
+          const blob = new Blob([payload], { type: 'application/json' });
+          if (navigator.sendBeacon(ENDPOINT, blob)) {
+            return;
+          }
+        }
+        if (window.fetch) {
+          window.fetch(ENDPOINT, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: payload,
+            keepalive: true
+          }).catch(function () {});
+        }
+      }
+
+      function showEndScreen() {
+        endscreen.hidden = false;
+      }
+
+      video.addEventListener('play', startTimer);
+      video.addEventListener('playing', startTimer);
+      video.addEventListener('pause', stopTimer);
+      video.addEventListener('seeking', stopTimer);
+      video.addEventListener('waiting', stopTimer);
+      video.addEventListener('stalled', stopTimer);
+      video.addEventListener('ended', function () {
+        stopTimer();
+        report();
+        showEndScreen();
+      });
+      window.addEventListener('pagehide', report);
+    })();
+  </script>
+</body>
+</html>
